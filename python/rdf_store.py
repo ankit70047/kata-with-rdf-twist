@@ -1,103 +1,96 @@
-# -*- coding: utf-8 -*-
-"""
-RDF Store for Gilded Rose inventory management.
+"""RDF-backed inventory storage and update rules for Gilded Rose."""
 
-This module provides utilities for converting Items to/from RDF representation
-and performing quality updates using RDF/SPARQL operations.
-"""
+from pathlib import Path
 
-from rdflib import Graph, Namespace, Literal, URIRef
+from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import RDF, XSD
 
-# Define namespace for Gilded Rose ontology
 GR = Namespace("http://example.org/gilded-rose#")
 
 
 class RDFItemStore:
-    """
-    Manages items as RDF triples and provides methods for quality updates.
-    
-    TODO: Implement the following methods to complete the RDF-based system:
-    - item_to_rdf: Convert an Item object to RDF triples
-    - rdf_to_item: Update an Item object from RDF triples
-    - update_quality: Implement quality update logic using RDF/SPARQL
-    """
-    
+    """Represent inventory as RDF and apply the Gilded Rose update rules."""
+
     def __init__(self):
-        """Initialize the RDF graph and load schema."""
+        """Create an in-memory graph and load the inventory schema."""
         self.graph = Graph()
         self.graph.bind("gr", GR)
         self._load_schema()
-    
+
     def _load_schema(self):
-        """Load the RDF schema from schema.ttl file."""
-        # TODO: Load schema.ttl into the graph
-        # Hint: self.graph.parse("python/schema.ttl", format="turtle")
-        pass
-    
+        """Load the Turtle schema located beside this module."""
+        schema_path = Path(__file__).with_name("schema.ttl")
+        self.graph.parse(schema_path, format="turtle")
+
     def item_to_rdf(self, item, item_id: int) -> URIRef:
-        """
-        Convert an Item object to RDF triples and add to graph.
-        
-        Args:
-            item: The Item object to convert
-            item_id: Unique identifier for the item
-            
-        Returns:
-            URIRef: The URI of the created item resource
-            
-        TODO: Implement this method
-        - Create a unique URI for the item
-        - Add triples for name, sellIn, quality
-        - Determine and set the appropriate itemType based on name
-        """
-        pass
-    
+        """Add one inventory entry to the graph using its collection position as identity."""
+        item_uri = URIRef(f"{GR}item/{item_id}")
+        self.graph.remove((item_uri, None, None))
+        self.graph.add((item_uri, RDF.type, GR.Item))
+        self.graph.add((item_uri, GR.name, Literal(item.name, datatype=XSD.string)))
+        self.graph.add((item_uri, GR.sellIn, Literal(item.sell_in, datatype=XSD.integer)))
+        self.graph.add((item_uri, GR.quality, Literal(item.quality, datatype=XSD.integer)))
+        self.graph.add((item_uri, GR.itemType, self._determine_item_type(item.name)))
+        return item_uri
+
     def rdf_to_item(self, item_uri: URIRef, item):
-        """
-        Update an Item object with values from RDF graph.
-        
-        Args:
-            item_uri: The URI of the item in the RDF graph
-            item: The Item object to update
-            
-        TODO: Implement this method
-        - Query the graph for sellIn and quality values
-        - Update the item object (name should not change)
-        """
-        pass
-    
+        """Synchronize sell-in and quality from RDF without replacing the item."""
+        item.sell_in = self._integer_value(item_uri, GR.sellIn)
+        item.quality = self._integer_value(item_uri, GR.quality)
+
     def update_quality(self):
-        """
-        Update quality and sellIn values for all items in the graph.
-        
-        TODO: Implement the business logic using RDF operations
-        You can use:
-        - SPARQL UPDATE queries
-        - Python iteration over graph triples
-        - A combination of both
-        
-        Remember the rules from GildedRoseRequirements.md:
-        - Normal items: quality decreases by 1 (by 2 after sell date)
-        - Aged Brie: quality increases
-        - Sulfuras: never changes
-        - Backstage passes: complex quality increase, drops to 0 after concert
-        - Conjured: quality decreases by 2 (by 4 after sell date)
-        - Quality bounds: 0 <= quality <= 50 (except Sulfuras at 80)
-        """
-        pass
-    
+        """Apply one daily update to every item represented in the graph."""
+        item_uris = list(self.graph.subjects(RDF.type, GR.Item))
+        for item_uri in item_uris:
+            item_type = self.graph.value(item_uri, GR.itemType)
+            if item_type is None:
+                raise ValueError(f"Item {item_uri} is missing its RDF item type")
+
+            sell_in = self._integer_value(item_uri, GR.sellIn)
+            quality = self._integer_value(item_uri, GR.quality)
+
+            if item_type == GR.Sulfuras:
+                continue
+
+            next_sell_in = sell_in - 1
+            if item_type == GR.AgedBrie:
+                quality = min(50, quality + 1)
+                if next_sell_in < 0:
+                    quality = min(50, quality + 1)
+            elif item_type == GR.BackstagePass:
+                if next_sell_in < 0:
+                    quality = 0
+                else:
+                    quality = min(50, quality + 1)
+                    if sell_in <= 10:
+                        quality = min(50, quality + 1)
+                    if sell_in <= 5:
+                        quality = min(50, quality + 1)
+            elif item_type in (GR.NormalItem, GR.ConjuredItem):
+                degradation = 2 if item_type == GR.ConjuredItem else 1
+                quality = max(0, quality - degradation)
+                if next_sell_in < 0:
+                    quality = max(0, quality - degradation)
+            else:
+                raise ValueError(f"Item {item_uri} has unsupported RDF item type {item_type}")
+
+            self.graph.set((item_uri, GR.sellIn, Literal(next_sell_in, datatype=XSD.integer)))
+            self.graph.set((item_uri, GR.quality, Literal(quality, datatype=XSD.integer)))
+
+    def _integer_value(self, item_uri: URIRef, predicate: URIRef) -> int:
+        value = self.graph.value(item_uri, predicate)
+        if value is None:
+            raise ValueError(f"Item {item_uri} is missing RDF value for {predicate}")
+        return int(value)
+
     def _determine_item_type(self, name: str) -> URIRef:
-        """
-        Determine the item type based on item name.
-        
-        Args:
-            name: The name of the item
-            
-        Returns:
-            URIRef: The item type URI
-            
-        TODO: Implement logic to map item names to types
-        Hint: Use string matching on the name
-        """
-        pass
+        """Map an item name to its Gilded Rose category."""
+        if name == "Aged Brie":
+            return GR.AgedBrie
+        if name == "Sulfuras, Hand of Ragnaros":
+            return GR.Sulfuras
+        if name == "Backstage passes to a TAFKAL80ETC concert":
+            return GR.BackstagePass
+        if name.startswith("Conjured "):
+            return GR.ConjuredItem
+        return GR.NormalItem
