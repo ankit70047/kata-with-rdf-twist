@@ -35,3 +35,7 @@ for you).
 
 Just for clarification, an item can never have its `Quality` increase above `50`, however __"Sulfuras"__ is a
 legendary item and as such its `Quality` is `80` and it never alters.
+
+## System Design
+
+The RDF architecture and implementation status are documented in the [design overview](docs/design/design.md), [high-level design](docs/design/high-level-design.md), and [low-level design](docs/design/low-level-design.md).
