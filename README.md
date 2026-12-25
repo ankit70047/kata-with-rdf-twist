@@ -88,6 +88,19 @@ Before you begin, ensure you have the following installed:
    source .venv/bin/activate
    ```
 
+### OpenSpec (Windows)
+
+In PowerShell, use the `.cmd` launcher to avoid the execution-policy error from
+the npm-generated `openspec.ps1` shim:
+
+```powershell
+openspec.cmd init --tools github-copilot
+```
+
+Replace `github-copilot` with the tool you use, or choose `--tools all` to
+configure every supported tool. This avoids changing your PowerShell execution
+policy.
+
 ## The Exercise
 
 Read the requirements in [GildedRoseRequirements.md](GildedRoseRequirements.md) for the full specification of the Gilded Rose kata.
